@@ -1,0 +1,64 @@
+server:
+  port: 8083
+  servlet:
+    context-path: /api/v1
+
+spring:
+  application:
+    name: cart-service
+
+  datasource:
+    url: jdbc:oracle:thin:@localhost:1521/XEPDB1
+    username: cart_service
+    password: cart_service_pwd
+    driver-class-name: oracle.jdbc.OracleDriver
+    hikari:
+      pool-name: CartServicePool
+      maximum-pool-size: 10
+      minimum-idle: 3
+
+  jpa:
+    database-platform: org.hibernate.dialect.OracleDialect
+    hibernate:
+      ddl-auto: none
+    show-sql: false
+    properties:
+      hibernate:
+        default_schema: CART_SERVICE
+
+  # Redis for active cart storage
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: 6379
+      password: ${REDIS_PASSWORD:redis_password}
+      timeout: 2000ms
+      lettuce:
+        pool:
+          max-active: 10
+          max-idle: 5
+          min-idle: 1
+
+cart:
+  ttl-hours: 24
+
+jwt:
+  secret-key: ${JWT_SECRET_KEY:mySecretKeyForJWTTokenGenerationThatIsAtLeast256BitsLong12345}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  metrics:
+    export:
+      prometheus:
+        enabled: true
+    tags:
+      application: ${spring.application.name}
+
+logging:
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] [%X{correlationId}] %-5level %logger{36} - %msg%n"
+  level:
+    com.ecommerce: DEBUG

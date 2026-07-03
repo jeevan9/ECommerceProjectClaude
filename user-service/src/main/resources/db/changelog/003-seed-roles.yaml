@@ -1,0 +1,44 @@
+databaseChangeLog:
+  - changeSet:
+      id: 003-seed-roles
+      author: ecommerce-team
+      changes:
+        - insert:
+            tableName: ROLES
+            schemaName: USER_SERVICE
+            columns:
+              - column:
+                  name: ROLE_ID
+                  valueNumeric: 1
+              - column:
+                  name: ROLE_NAME
+                  value: ROLE_CUSTOMER
+              - column:
+                  name: DESCRIPTION
+                  value: Standard customer with shopping privileges
+        - insert:
+            tableName: ROLES
+            schemaName: USER_SERVICE
+            columns:
+              - column:
+                  name: ROLE_ID
+                  valueNumeric: 2
+              - column:
+                  name: ROLE_NAME
+                  value: ROLE_ADMIN
+              - column:
+                  name: DESCRIPTION
+                  value: Platform administrator
+        - insert:
+            tableName: ROLES
+            schemaName: USER_SERVICE
+            columns:
+              - column:
+                  name: ROLE_ID
+                  valueNumeric: 3
+              - column:
+                  name: ROLE_NAME
+                  value: ROLE_SELLER
+              - column:
+                  name: DESCRIPTION
+                  value: Seller with product management privileges

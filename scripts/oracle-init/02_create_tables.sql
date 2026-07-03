@@ -1,0 +1,243 @@
+-- ============================================================
+-- ORDER SERVICE: Create tables manually
+-- (Liquibase not configured for order-service in this project phase)
+-- ============================================================
+
+-- ORDERS table
+CREATE TABLE order_service.ORDERS (
+    ORDER_ID        VARCHAR2(36)    NOT NULL,
+    USER_ID         NUMBER(19)      NOT NULL,
+    STATUS          VARCHAR2(30)    NOT NULL,
+    SUBTOTAL        NUMBER(12,2)    NOT NULL,
+    TAX_AMOUNT      NUMBER(12,2)    DEFAULT 0,
+    SHIPPING_AMOUNT NUMBER(12,2)    DEFAULT 0,
+    TOTAL_AMOUNT    NUMBER(12,2)    NOT NULL,
+    CURRENCY        VARCHAR2(3)     DEFAULT 'USD',
+    SHIPPING_STREET VARCHAR2(255),
+    SHIPPING_CITY   VARCHAR2(100),
+    SHIPPING_STATE  VARCHAR2(100),
+    SHIPPING_COUNTRY VARCHAR2(100),
+    SHIPPING_ZIP    VARCHAR2(20),
+    PAYMENT_ID      VARCHAR2(100),
+    CANCELLATION_REASON VARCHAR2(500),
+    VERSION         NUMBER(10)      DEFAULT 0 NOT NULL,
+    CREATED_AT      TIMESTAMP       DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    UPDATED_AT      TIMESTAMP       DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT PK_ORDERS PRIMARY KEY (ORDER_ID)
+);
+
+CREATE INDEX IDX_ORDERS_USER_ID     ON order_service.ORDERS(USER_ID);
+CREATE INDEX IDX_ORDERS_STATUS      ON order_service.ORDERS(STATUS);
+CREATE INDEX IDX_ORDERS_CREATED_AT  ON order_service.ORDERS(CREATED_AT);
+CREATE INDEX IDX_ORDERS_USER_STATUS ON order_service.ORDERS(USER_ID, STATUS);
+
+-- ORDER_ITEMS table
+CREATE SEQUENCE order_service.ORDER_ITEMS_SEQ START WITH 1 INCREMENT BY 10 NOCACHE;
+
+CREATE TABLE order_service.ORDER_ITEMS (
+    ITEM_ID         NUMBER(19)      NOT NULL,
+    ORDER_ID        VARCHAR2(36)    NOT NULL,
+    PRODUCT_ID      NUMBER(19)      NOT NULL,
+    PRODUCT_NAME    VARCHAR2(255)   NOT NULL,
+    SKU             VARCHAR2(100),
+    QUANTITY        NUMBER(10)      NOT NULL,
+    UNIT_PRICE      NUMBER(12,2)    NOT NULL,
+    SUBTOTAL        NUMBER(12,2)    NOT NULL,
+    CONSTRAINT PK_ORDER_ITEMS PRIMARY KEY (ITEM_ID),
+    CONSTRAINT FK_ORDER_ITEMS_ORDER FOREIGN KEY (ORDER_ID) REFERENCES order_service.ORDERS(ORDER_ID)
+);
+
+-- ORDER_STATUS_HISTORY table
+CREATE SEQUENCE order_service.ORDER_STATUS_HISTORY_SEQ START WITH 1 INCREMENT BY 10 NOCACHE;
+
+CREATE TABLE order_service.ORDER_STATUS_HISTORY (
+    HISTORY_ID      NUMBER(19)      NOT NULL,
+    ORDER_ID        VARCHAR2(36)    NOT NULL,
+    PREVIOUS_STATUS VARCHAR2(30),
+    NEW_STATUS      VARCHAR2(30)    NOT NULL,
+    REASON          VARCHAR2(500),
+    CHANGED_AT      TIMESTAMP       NOT NULL,
+    CONSTRAINT PK_STATUS_HISTORY PRIMARY KEY (HISTORY_ID),
+    CONSTRAINT FK_STATUS_HISTORY_ORDER FOREIGN KEY (ORDER_ID) REFERENCES order_service.ORDERS(ORDER_ID)
+);
+
+CREATE INDEX IDX_STATUS_HISTORY_ORDER ON order_service.ORDER_STATUS_HISTORY(ORDER_ID);
+
+-- ============================================================
+-- INVENTORY SERVICE: Create tables
+-- ============================================================
+
+CREATE SEQUENCE inventory_service.INVENTORY_SEQ START WITH 1 INCREMENT BY 10 NOCACHE;
+
+CREATE TABLE inventory_service.INVENTORY (
+    INVENTORY_ID        NUMBER(19)  NOT NULL,
+    PRODUCT_ID          NUMBER(19)  NOT NULL UNIQUE,
+    TOTAL_QUANTITY      NUMBER(10)  NOT NULL,
+    AVAILABLE_QUANTITY  NUMBER(10)  NOT NULL,
+    RESERVED_QUANTITY   NUMBER(10)  DEFAULT 0 NOT NULL,
+    LOW_STOCK_THRESHOLD NUMBER(10)  DEFAULT 10 NOT NULL,
+    REORDER_POINT       NUMBER(10)  DEFAULT 20,
+    VERSION             NUMBER(10)  DEFAULT 0 NOT NULL,
+    UPDATED_AT          TIMESTAMP   DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT PK_INVENTORY PRIMARY KEY (INVENTORY_ID)
+);
+
+-- IDX_INVENTORY_PRODUCT: omitted — Oracle auto-creates a unique index for the inline UNIQUE constraint on PRODUCT_ID
+CREATE        INDEX IDX_INVENTORY_QUANTITY ON inventory_service.INVENTORY(AVAILABLE_QUANTITY);
+
+CREATE TABLE inventory_service.STOCK_RESERVATIONS (
+    RESERVATION_ID      VARCHAR2(36)    NOT NULL,
+    ORDER_ID            VARCHAR2(36)    NOT NULL,
+    PRODUCT_ID          NUMBER(19)      NOT NULL,
+    QUANTITY_RESERVED   NUMBER(10)      NOT NULL,
+    STATUS              VARCHAR2(20)    NOT NULL,
+    RESERVED_AT         TIMESTAMP,
+    RELEASED_AT         TIMESTAMP,
+    CONFIRMED_AT        TIMESTAMP,
+    CONSTRAINT PK_STOCK_RESERVATIONS PRIMARY KEY (RESERVATION_ID)
+);
+
+CREATE INDEX IDX_RESERVATION_ORDER  ON inventory_service.STOCK_RESERVATIONS(ORDER_ID);
+CREATE INDEX IDX_RESERVATION_STATUS ON inventory_service.STOCK_RESERVATIONS(STATUS);
+
+-- ============================================================
+-- PAYMENT SERVICE: Create tables
+-- ============================================================
+
+CREATE TABLE payment_service.PAYMENTS (
+    PAYMENT_ID          VARCHAR2(36)    NOT NULL,
+    ORDER_ID            VARCHAR2(36)    NOT NULL UNIQUE,
+    USER_ID             VARCHAR2(100)   NOT NULL,
+    AMOUNT              NUMBER(12,2)    NOT NULL,
+    CURRENCY            VARCHAR2(3),
+    STATUS              VARCHAR2(20)    NOT NULL,
+    TRANSACTION_ID      VARCHAR2(100),
+    PAYMENT_METHOD      VARCHAR2(50),
+    IDEMPOTENCY_KEY     VARCHAR2(100)   NOT NULL UNIQUE,
+    FAILURE_REASON      VARCHAR2(500),
+    GATEWAY_RESPONSE    VARCHAR2(2000),
+    CREATED_AT          TIMESTAMP,
+    PROCESSED_AT        TIMESTAMP,
+    CONSTRAINT PK_PAYMENTS PRIMARY KEY (PAYMENT_ID)
+);
+
+-- IDX_PAYMENTS_ORDER: omitted — Oracle auto-creates a unique index for the inline UNIQUE constraint on ORDER_ID
+CREATE        INDEX IDX_PAYMENTS_STATUS      ON payment_service.PAYMENTS(STATUS);
+-- IDX_PAYMENTS_IDEMPOTENCY: omitted — Oracle auto-creates a unique index for the inline UNIQUE constraint on IDEMPOTENCY_KEY
+
+-- ============================================================
+-- PRODUCT SERVICE: Create tables
+-- ============================================================
+
+CREATE SEQUENCE product_service.CATEGORIES_SEQ     START WITH 1  INCREMENT BY 10  NOCACHE;
+CREATE SEQUENCE product_service.PRODUCTS_SEQ        START WITH 1  INCREMENT BY 50  NOCACHE;
+CREATE SEQUENCE product_service.PRODUCT_IMAGES_SEQ  START WITH 1  INCREMENT BY 10  NOCACHE;
+
+CREATE TABLE product_service.CATEGORIES (
+    CATEGORY_ID     NUMBER(19)      NOT NULL,
+    NAME            VARCHAR2(100)   NOT NULL UNIQUE,
+    SLUG            VARCHAR2(100)   NOT NULL UNIQUE,
+    DESCRIPTION     VARCHAR2(500),
+    PARENT_ID       NUMBER(19),
+    IS_ACTIVE       NUMBER(1)       DEFAULT 1,
+    CONSTRAINT PK_CATEGORIES PRIMARY KEY (CATEGORY_ID)
+);
+
+CREATE TABLE product_service.PRODUCTS (
+    PRODUCT_ID      NUMBER(19)      NOT NULL,
+    SKU             VARCHAR2(100)   NOT NULL UNIQUE,
+    NAME            VARCHAR2(255)   NOT NULL,
+    DESCRIPTION     VARCHAR2(2000),
+    PRICE           NUMBER(12,2)    NOT NULL,
+    ORIGINAL_PRICE  NUMBER(12,2),
+    CURRENCY        VARCHAR2(3)     DEFAULT 'USD',
+    CATEGORY_ID     NUMBER(19),
+    BRAND           VARCHAR2(100),
+    WEIGHT_KG       NUMBER(10,3),
+    STATUS          VARCHAR2(20)    DEFAULT 'ACTIVE' NOT NULL,
+    IS_FEATURED     NUMBER(1)       DEFAULT 0,
+    VIEW_COUNT      NUMBER(19)      DEFAULT 0,
+    VERSION         NUMBER(10)      DEFAULT 0 NOT NULL,
+    CREATED_AT      TIMESTAMP       DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    UPDATED_AT      TIMESTAMP       DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT PK_PRODUCTS PRIMARY KEY (PRODUCT_ID),
+    CONSTRAINT FK_PRODUCT_CATEGORY FOREIGN KEY (CATEGORY_ID) REFERENCES product_service.CATEGORIES(CATEGORY_ID)
+);
+
+CREATE        INDEX IDX_PRODUCTS_CATEGORY        ON product_service.PRODUCTS(CATEGORY_ID);
+CREATE        INDEX IDX_PRODUCTS_STATUS          ON product_service.PRODUCTS(STATUS);
+CREATE        INDEX IDX_PRODUCTS_PRICE           ON product_service.PRODUCTS(PRICE);
+CREATE        INDEX IDX_PRODUCTS_STATUS_CATEGORY ON product_service.PRODUCTS(STATUS, CATEGORY_ID);
+
+CREATE TABLE product_service.PRODUCT_IMAGES (
+    IMAGE_ID        NUMBER(19)      NOT NULL,
+    PRODUCT_ID      NUMBER(19)      NOT NULL,
+    IMAGE_URL       VARCHAR2(500)   NOT NULL,
+    ALT_TEXT        VARCHAR2(255),
+    DISPLAY_ORDER   NUMBER(5)       DEFAULT 0,
+    IS_PRIMARY      NUMBER(1)       DEFAULT 0,
+    CONSTRAINT PK_PRODUCT_IMAGES PRIMARY KEY (IMAGE_ID),
+    CONSTRAINT FK_IMAGE_PRODUCT FOREIGN KEY (PRODUCT_ID) REFERENCES product_service.PRODUCTS(PRODUCT_ID)
+);
+
+-- ============================================================
+-- NOTIFICATION SERVICE: Create tables
+-- ============================================================
+
+CREATE SEQUENCE notification_service.NOTIFICATION_LOG_SEQ START WITH 1 INCREMENT BY 10 NOCACHE;
+
+CREATE TABLE notification_service.NOTIFICATION_LOG (
+    LOG_ID          NUMBER(19)      NOT NULL,
+    EVENT_ID        VARCHAR2(36)    NOT NULL,
+    USER_ID         VARCHAR2(100),
+    ORDER_ID        VARCHAR2(36),
+    TYPE            VARCHAR2(50),
+    CHANNEL         VARCHAR2(20),
+    SUBJECT         VARCHAR2(255),
+    STATUS          VARCHAR2(20)    DEFAULT 'SENT',
+    SENT_AT         TIMESTAMP       DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT PK_NOTIFICATION_LOG PRIMARY KEY (LOG_ID)
+);
+
+-- ============================================================
+-- SEED DATA: Categories and sample products
+-- ============================================================
+
+INSERT INTO product_service.CATEGORIES (CATEGORY_ID, NAME, SLUG, DESCRIPTION) VALUES
+    (product_service.CATEGORIES_SEQ.NEXTVAL, 'Electronics', 'electronics', 'Electronic devices and accessories');
+INSERT INTO product_service.CATEGORIES (CATEGORY_ID, NAME, SLUG, DESCRIPTION) VALUES
+    (product_service.CATEGORIES_SEQ.NEXTVAL, 'Phones', 'phones', 'Smartphones and mobile phones');
+INSERT INTO product_service.CATEGORIES (CATEGORY_ID, NAME, SLUG, DESCRIPTION) VALUES
+    (product_service.CATEGORIES_SEQ.NEXTVAL, 'Laptops', 'laptops', 'Laptop computers');
+INSERT INTO product_service.CATEGORIES (CATEGORY_ID, NAME, SLUG, DESCRIPTION) VALUES
+    (product_service.CATEGORIES_SEQ.NEXTVAL, 'Books', 'books', 'Books and educational materials');
+
+-- Sample Products
+-- Use subquery to look up CATEGORY_ID by slug — avoids hardcoding sequence-generated IDs
+INSERT INTO product_service.PRODUCTS (PRODUCT_ID, SKU, NAME, DESCRIPTION, PRICE, ORIGINAL_PRICE, CATEGORY_ID, BRAND, STATUS, IS_FEATURED)
+VALUES (product_service.PRODUCTS_SEQ.NEXTVAL, 'APPL-IP15-128', 'iPhone 15 128GB',
+        'Latest iPhone with A16 chip', 79999, 89999,
+        (SELECT CATEGORY_ID FROM product_service.CATEGORIES WHERE SLUG = 'phones'),
+        'Apple', 'ACTIVE', 1);
+
+INSERT INTO product_service.PRODUCTS (PRODUCT_ID, SKU, NAME, DESCRIPTION, PRICE, ORIGINAL_PRICE, CATEGORY_ID, BRAND, STATUS, IS_FEATURED)
+VALUES (product_service.PRODUCTS_SEQ.NEXTVAL, 'SAM-S24-256', 'Samsung Galaxy S24',
+        'Android flagship with AI features', 74999, 84999,
+        (SELECT CATEGORY_ID FROM product_service.CATEGORIES WHERE SLUG = 'phones'),
+        'Samsung', 'ACTIVE', 1);
+
+INSERT INTO product_service.PRODUCTS (PRODUCT_ID, SKU, NAME, DESCRIPTION, PRICE, ORIGINAL_PRICE, CATEGORY_ID, BRAND, STATUS, IS_FEATURED)
+VALUES (product_service.PRODUCTS_SEQ.NEXTVAL, 'DELL-XPS-15', 'Dell XPS 15 Laptop',
+        'Premium laptop with OLED display', 149999, 169999,
+        (SELECT CATEGORY_ID FROM product_service.CATEGORIES WHERE SLUG = 'laptops'),
+        'Dell', 'ACTIVE', 1);
+
+-- Seed Inventory for sample products
+INSERT INTO inventory_service.INVENTORY (INVENTORY_ID, PRODUCT_ID, TOTAL_QUANTITY, AVAILABLE_QUANTITY, RESERVED_QUANTITY)
+VALUES (inventory_service.INVENTORY_SEQ.NEXTVAL, 1, 100, 100, 0);
+INSERT INTO inventory_service.INVENTORY (INVENTORY_ID, PRODUCT_ID, TOTAL_QUANTITY, AVAILABLE_QUANTITY, RESERVED_QUANTITY)
+VALUES (inventory_service.INVENTORY_SEQ.NEXTVAL, 2, 50, 50, 0);
+INSERT INTO inventory_service.INVENTORY (INVENTORY_ID, PRODUCT_ID, TOTAL_QUANTITY, AVAILABLE_QUANTITY, RESERVED_QUANTITY)
+VALUES (inventory_service.INVENTORY_SEQ.NEXTVAL, 3, 25, 25, 0);
+
+COMMIT;

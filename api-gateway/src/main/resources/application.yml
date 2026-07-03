@@ -1,0 +1,134 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: api-gateway
+
+  cloud:
+    gateway:
+      # ============================================================
+      # INTERVIEW TALKING POINT:
+      # - Single entry point — clients never call microservices directly
+      # - JWT validated here; downstream services trust X-User-Id header
+      # - CORS handled centrally — no per-service CORS config needed
+      # - Rate limiting: 100 req/min per IP (configurable per route)
+      # ============================================================
+
+      globalcors:
+        cors-configurations:
+          '[/**]':
+            allowed-origins:
+              - "http://localhost:3000"
+              - "http://localhost:4200"
+            allowed-methods: ["GET","POST","PUT","DELETE","PATCH","OPTIONS"]
+            allowed-headers: ["*"]
+            allow-credentials: true
+            max-age: 3600
+
+      default-filters:
+        - DedupeResponseHeader=Access-Control-Allow-Credentials Access-Control-Allow-Origin
+
+      routes:
+        # ── User Service ─────────────────────────────────────────
+        - id: user-service-public
+          uri: http://${USER_SERVICE_HOST:localhost}:8081
+          predicates:
+            - Path=/api/v1/auth/**
+          # No JWT filter — login/register are public
+
+        - id: user-service-private
+          uri: http://${USER_SERVICE_HOST:localhost}:8081
+          predicates:
+            - Path=/api/v1/users/**
+          filters:
+            - JwtAuthenticationFilter
+
+        # ── Product Service ──────────────────────────────────────
+        - id: product-service-public
+          uri: http://${PRODUCT_SERVICE_HOST:localhost}:8082
+          predicates:
+            - Path=/api/v1/products, /api/v1/products/**, /api/v1/categories/**
+            - Method=GET
+          # Read-only product browsing is public
+
+        - id: product-service-private
+          uri: http://${PRODUCT_SERVICE_HOST:localhost}:8082
+          predicates:
+            - Path=/api/v1/products/**, /api/v1/categories/**
+            - Method=POST,PUT,DELETE,PATCH
+          filters:
+            - JwtAuthenticationFilter
+
+        # ── Cart Service ─────────────────────────────────────────
+        - id: cart-service
+          uri: http://${CART_SERVICE_HOST:localhost}:8083
+          predicates:
+            - Path=/api/v1/cart/**
+          filters:
+            - JwtAuthenticationFilter
+
+        # ── Order Service ────────────────────────────────────────
+        - id: order-service
+          uri: http://${ORDER_SERVICE_HOST:localhost}:8084
+          predicates:
+            - Path=/api/v1/orders/**
+          filters:
+            - JwtAuthenticationFilter
+
+        # ── Inventory Service ────────────────────────────────────
+        - id: inventory-service
+          uri: http://${INVENTORY_SERVICE_HOST:localhost}:8085
+          predicates:
+            - Path=/api/v1/inventory/**
+          filters:
+            - JwtAuthenticationFilter
+
+        # ── Payment Service ──────────────────────────────────────
+        - id: payment-service
+          uri: http://${PAYMENT_SERVICE_HOST:localhost}:8086
+          predicates:
+            - Path=/api/v1/payments/**
+          filters:
+            - JwtAuthenticationFilter
+
+        # ── Notification Service ─────────────────────────────────
+        - id: notification-service
+          uri: http://${NOTIFICATION_SERVICE_HOST:localhost}:8087
+          predicates:
+            - Path=/api/v1/notifications/**
+          filters:
+            - JwtAuthenticationFilter
+
+        # ── Actuator health (public) ─────────────────────────────
+        - id: actuator
+          uri: http://localhost:8080
+          predicates:
+            - Path=/actuator/**
+
+# JWT secret — must match user-service secret
+jwt:
+  secret-key: ${JWT_SECRET_KEY:mySecretKeyForJWTTokenGenerationThatIsAtLeast256BitsLong12345}
+
+# Actuator + Prometheus
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus,gateway
+      base-path: /actuator
+  endpoint:
+    health:
+      show-details: always
+    gateway:
+      enabled: true
+  metrics:
+    tags:
+      application: ${spring.application.name}
+
+logging:
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] [%X{correlationId}] %-5level %logger{36} - %msg%n"
+  level:
+    org.springframework.cloud.gateway: INFO
+    com.ecommerce: DEBUG

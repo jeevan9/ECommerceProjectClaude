@@ -1,0 +1,274 @@
+version: '3.8'
+
+# ============================================================
+# E-Commerce Platform — Infrastructure Stack
+# INTERVIEW TALKING POINT:
+# - Single docker-compose for local dev mirrors production topology
+# - Health checks ensure services start in dependency order
+# - Named networks isolate service groups
+# ============================================================
+
+networks:
+  ecommerce-network:
+    driver: bridge
+    name: ecommerce-network
+
+volumes:
+  oracle-data:
+  redis-data:
+  kafka-data:
+  zookeeper-data:
+  prometheus-data:
+  grafana-data:
+
+services:
+
+  # ============================================================
+  # Oracle XE 21c — Primary Database
+  # INTERVIEW TALKING POINT:
+  # - Oracle chosen for ACID compliance, advanced partitioning,
+  #   and enterprise-grade PL/SQL stored procedures
+  # - In production: Oracle RAC for HA, Data Guard for DR
+  # - Alternative: PostgreSQL (open source, similar features)
+  # ============================================================
+  oracle-db:
+    image: container-registry.oracle.com/database/express:21.3.0-xe
+    container_name: ecommerce-oracle-db
+    environment:
+      ORACLE_PWD: Welcome123
+      ORACLE_CHARACTERSET: AL32UTF8
+    ports:
+      - "1521:1521"
+      - "5500:5500"
+    volumes:
+      - oracle-data:/opt/oracle/oradata
+      - ./scripts/oracle-init:/docker-entrypoint-initdb.d
+    networks:
+      - ecommerce-network
+    healthcheck:
+      test: ["CMD", "sqlplus", "-L", "sys/Welcome123@localhost:1521/XE as sysdba", "< /dev/null"]
+      interval: 30s
+      timeout: 10s
+      retries: 20
+      start_period: 120s
+    restart: unless-stopped
+
+  # ============================================================
+  # Redis 7 — Caching + Session Store + Rate Limiting
+  # INTERVIEW TALKING POINT:
+  # - Redis chosen for sub-millisecond latency, TTL support, pub/sub
+  # - Used for: product cache, cart session, distributed rate limiting
+  # - Cache Aside pattern: app reads from cache, falls back to DB
+  # - In production: Redis Cluster (3 master + 3 replica) for HA
+  # - Alternative: Memcached (simpler, no persistence, no pub/sub)
+  # ============================================================
+  redis:
+    image: redis:7.2-alpine
+    container_name: redis
+    command: >
+      redis-server
+      --requirepass redis_password
+      --maxmemory 512mb
+      --maxmemory-policy allkeys-lru
+      --save 60 1
+      --loglevel notice
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    networks:
+      - ecommerce-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "redis_password", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  # ============================================================
+  # Zookeeper — Kafka Coordination
+  # INTERVIEW TALKING POINT:
+  # - Kafka 3.x+ can use KRaft mode (no Zookeeper dependency)
+  # - For interview purposes: understand Zookeeper manages Kafka
+  #   broker leader election and topic metadata
+  # ============================================================
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.6.1
+    container_name: zookeeper
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+      ZOOKEEPER_SYNC_LIMIT: 2
+    ports:
+      - "2181:2181"
+    volumes:
+      - zookeeper-data:/var/lib/zookeeper/data
+    networks:
+      - ecommerce-network
+    healthcheck:
+      test: ["CMD", "echo", "ruok", "|", "nc", "localhost", "2181"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  # ============================================================
+  # Kafka — Event Streaming Platform
+  # INTERVIEW TALKING POINT:
+  # - Kafka chosen for: high throughput, ordered events per partition,
+  #   event replay capability, consumer group load balancing
+  # - In production: 3+ brokers, replication factor = 3, min.insync.replicas = 2
+  # - Topics: order-created, inventory-reserved, payment-success,
+  #           payment-failed, notification-triggered
+  # ============================================================
+  kafka:
+    image: confluentinc/cp-kafka:7.6.1
+    container_name: kafka
+    depends_on:
+      zookeeper:
+        condition: service_healthy
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9092
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'false'
+      KAFKA_LOG_RETENTION_HOURS: 168  # 7 days
+      KAFKA_LOG_SEGMENT_BYTES: 1073741824  # 1GB
+      KAFKA_NUM_PARTITIONS: 6
+    ports:
+      - "9092:9092"
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    networks:
+      - ecommerce-network
+    healthcheck:
+      test: ["CMD", "kafka-topics", "--bootstrap-server", "localhost:29092", "--list"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+    restart: unless-stopped
+
+  # ============================================================
+  # Kafka Topic Initializer
+  # Creates all required topics with correct partition counts and configs
+  # ============================================================
+  kafka-init:
+    image: confluentinc/cp-kafka:7.6.1
+    container_name: kafka-init
+    depends_on:
+      kafka:
+        condition: service_healthy
+    networks:
+      - ecommerce-network
+    entrypoint: ["/bin/sh", "-c"]
+    command: |
+      "
+      echo 'Waiting for Kafka to be ready...'
+      sleep 10
+
+      echo 'Creating Kafka topics...'
+
+      kafka-topics --create --if-not-exists --bootstrap-server kafka:29092 --topic order-created --partitions 6 --replication-factor 1 --config retention.ms=604800000 --config max.message.bytes=1048576
+
+      kafka-topics --create --if-not-exists --bootstrap-server kafka:29092 --topic inventory-reserved --partitions 6 --replication-factor 1
+
+      kafka-topics --create --if-not-exists --bootstrap-server kafka:29092 --topic payment-success --partitions 6 --replication-factor 1
+
+      kafka-topics --create --if-not-exists --bootstrap-server kafka:29092 --topic payment-failed --partitions 6 --replication-factor 1
+
+      kafka-topics --create --if-not-exists --bootstrap-server kafka:29092 --topic notification-triggered --partitions 3 --replication-factor 1
+
+      kafka-topics --create --if-not-exists --bootstrap-server kafka:29092 --topic order-created.DLQ --partitions 1 --replication-factor 1 --config retention.ms=2592000000
+
+      kafka-topics --create --if-not-exists --bootstrap-server kafka:29092 --topic inventory-reserved.DLQ --partitions 1 --replication-factor 1
+
+      kafka-topics --create --if-not-exists --bootstrap-server kafka:29092 --topic payment-success.DLQ --partitions 1 --replication-factor 1
+
+      kafka-topics --create --if-not-exists --bootstrap-server kafka:29092 --topic payment-failed.DLQ --partitions 1 --replication-factor 1
+
+      kafka-topics --create --if-not-exists --bootstrap-server kafka:29092 --topic order-created.RETRY --partitions 6 --replication-factor 1 --config retention.ms=3600000
+
+      echo 'All Kafka topics created successfully!'
+      kafka-topics --list --bootstrap-server kafka:29092
+      "
+
+  # ============================================================
+  # Kafka UI — Topic Management Dashboard
+  # ============================================================
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    container_name: kafka-ui
+    depends_on:
+      - kafka
+    environment:
+      KAFKA_CLUSTERS_0_NAME: local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:29092
+      KAFKA_CLUSTERS_0_ZOOKEEPER: zookeeper:2181
+    ports:
+      - "8090:8080"
+    networks:
+      - ecommerce-network
+    restart: unless-stopped
+
+  # ============================================================
+  # Prometheus — Metrics Collection
+  # INTERVIEW TALKING POINT:
+  # - Pull-based metrics collection (Prometheus scrapes /actuator/prometheus)
+  # - Spring Boot Actuator + Micrometer expose metrics automatically
+  # - In production: Prometheus Operator on Kubernetes
+  # ============================================================
+  prometheus:
+    image: prom/prometheus:v2.51.2
+    container_name: prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--storage.tsdb.retention.time=15d'
+      - '--web.enable-lifecycle'
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus-data:/prometheus
+    networks:
+      - ecommerce-network
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:9090/-/healthy"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+
+  # ============================================================
+  # Grafana — Metrics Visualization
+  # INTERVIEW TALKING POINT:
+  # - Dashboards for: API latency, Kafka consumer lag, DB connections,
+  #   Circuit breaker states, Redis hit rate, JVM metrics
+  # - In production: Grafana Cloud or on-prem Grafana Enterprise
+  # ============================================================
+  grafana:
+    image: grafana/grafana:10.4.2
+    container_name: grafana
+    depends_on:
+      - prometheus
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin123
+      GF_USERS_ALLOW_SIGN_UP: false
+      GF_SERVER_ROOT_URL: http://localhost:3000
+    ports:
+      - "3000:3000"
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards
+    networks:
+      - ecommerce-network
+    restart: unless-stopped

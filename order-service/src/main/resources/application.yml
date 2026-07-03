@@ -1,0 +1,133 @@
+server:
+  port: 8084
+  servlet:
+    context-path: /api/v1
+
+spring:
+  application:
+    name: order-service
+
+  datasource:
+    url: jdbc:oracle:thin:@localhost:1521/XEPDB1
+    username: order_service
+    password: order_service_pwd
+    driver-class-name: oracle.jdbc.OracleDriver
+    hikari:
+      pool-name: OrderServicePool
+      maximum-pool-size: 25
+      minimum-idle: 5
+
+  jpa:
+    database-platform: org.hibernate.dialect.OracleDialect
+    hibernate:
+      ddl-auto: validate
+    show-sql: false
+    properties:
+      hibernate:
+        default_schema: ORDER_SERVICE
+
+  liquibase:
+    enabled: false
+    change-log: classpath:db/changelog/db.changelog-master.yaml
+    default-schema: ORDER_SERVICE
+
+  # Kafka Producer Configuration
+  # INTERVIEW TALKING POINT:
+  # - acks=all: leader + all in-sync replicas must acknowledge → no data loss
+  # - retries=3: auto-retry on transient failures
+  # - enable.idempotence=true: prevents duplicate messages (exactly-once at producer layer)
+  # - max.in.flight.requests.per.connection=5: allows pipelining (set to 1 for strict ordering)
+  # - compression.type=snappy: reduces network bandwidth ~50% (good balance of CPU vs size)
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+      acks: all
+      retries: 3
+      properties:
+        enable.idempotence: true
+        max.in.flight.requests.per.connection: 5
+        compression.type: snappy
+        spring.json.trusted.packages: "com.ecommerce.common.event"
+    consumer:
+      group-id: order-service-group
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.JsonDeserializer
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+      properties:
+        spring.json.trusted.packages: "com.ecommerce.common.event"
+        spring.json.use.type.headers: false
+        spring.json.value.default.type: "com.ecommerce.common.event.BaseEvent"
+
+jwt:
+  secret-key: ${JWT_SECRET_KEY:mySecretKeyForJWTTokenGenerationThatIsAtLeast256BitsLong12345}
+
+# Resilience4j Configuration
+# INTERVIEW TALKING POINT — Circuit Breaker States:
+# CLOSED: normal operation — all requests pass through
+# OPEN: failure threshold exceeded — requests fail fast (no calls to downstream)
+# HALF-OPEN: test state — limited requests allowed to check if downstream recovered
+#
+# Why Circuit Breaker?
+# Without it: slow/failing downstream = thread pool exhaustion = cascading failure
+# With it: fail fast → return fallback → preserve resources → quick recovery
+resilience4j:
+  circuitbreaker:
+    instances:
+      payment-service:
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 10
+        failure-rate-threshold: 50       # Open if >=50% of last 10 calls fail
+        wait-duration-in-open-state: 30s # Wait 30s before trying HALF-OPEN
+        permitted-number-of-calls-in-half-open-state: 3
+        slow-call-duration-threshold: 3s
+        slow-call-rate-threshold: 50
+        register-health-indicator: true
+  retry:
+    instances:
+      inventory-check:
+        max-attempts: 3
+        wait-duration: 1s
+        exponential-backoff-multiplier: 2.0
+        retry-exceptions:
+          - org.springframework.web.client.HttpServerErrorException
+          - java.net.ConnectException
+  ratelimiter:
+    instances:
+      order-creation:
+        limit-for-period: 100          # 100 orders per refresh period
+        limit-refresh-period: 1s       # per second
+        timeout-duration: 0s           # fail immediately if rate limit exceeded
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus,env,circuitbreakers
+  endpoint:
+    health:
+      show-details: always
+  metrics:
+    export:
+      prometheus:
+        enabled: true
+    tags:
+      application: ${spring.application.name}
+  health:
+    circuitbreakers:
+      enabled: true
+
+logging:
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] [%X{correlationId}] %-5level %logger{36} - %msg%n"
+  level:
+    com.ecommerce: DEBUG
+    org.apache.kafka: INFO
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html

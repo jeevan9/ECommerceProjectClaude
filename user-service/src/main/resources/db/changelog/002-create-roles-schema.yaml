@@ -1,0 +1,147 @@
+databaseChangeLog:
+  - changeSet:
+      id: 002-create-roles-tables
+      author: ecommerce-team
+      preConditions:
+        onFail: MARK_RAN
+        not:
+          tableExists:
+            schemaName: USER_SERVICE
+            tableName: ROLES
+      changes:
+        - createTable:
+            tableName: ROLES
+            schemaName: USER_SERVICE
+            columns:
+              - column:
+                  name: ROLE_ID
+                  type: NUMBER(10)
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: ROLE_NAME
+                  type: VARCHAR2(50)
+                  constraints:
+                    nullable: false
+                    unique: true
+              - column:
+                  name: DESCRIPTION
+                  type: VARCHAR2(255)
+              - column:
+                  name: CREATED_AT
+                  type: TIMESTAMP
+                  defaultValueComputed: CURRENT_TIMESTAMP
+
+        - createTable:
+            tableName: USER_ROLES
+            schemaName: USER_SERVICE
+            columns:
+              - column:
+                  name: USER_ID
+                  type: NUMBER(19)
+                  constraints:
+                    nullable: false
+                    foreignKeyName: FK_USER_ROLES_USER
+                    references: USER_SERVICE.USERS(USER_ID)
+              - column:
+                  name: ROLE_ID
+                  type: NUMBER(10)
+                  constraints:
+                    nullable: false
+                    foreignKeyName: FK_USER_ROLES_ROLE
+                    references: USER_SERVICE.ROLES(ROLE_ID)
+              - column:
+                  name: ASSIGNED_AT
+                  type: TIMESTAMP
+                  defaultValueComputed: CURRENT_TIMESTAMP
+
+        - addPrimaryKey:
+            tableName: USER_ROLES
+            schemaName: USER_SERVICE
+            columnNames: USER_ID, ROLE_ID
+            constraintName: PK_USER_ROLES
+
+        - createIndex:
+            indexName: IDX_USER_ROLES_USER
+            tableName: USER_ROLES
+            schemaName: USER_SERVICE
+            columns:
+              - column:
+                  name: USER_ID
+
+  - changeSet:
+      id: 002-create-user-addresses
+      author: ecommerce-team
+      preConditions:
+        onFail: MARK_RAN
+        not:
+          tableExists:
+            schemaName: USER_SERVICE
+            tableName: USER_ADDRESSES
+      comment: USER_ADDRESSES — supports multiple addresses per user
+      changes:
+        - createTable:
+            tableName: USER_ADDRESSES
+            schemaName: USER_SERVICE
+            columns:
+              - column:
+                  name: ADDRESS_ID
+                  type: NUMBER(19)
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: USER_ID
+                  type: NUMBER(19)
+                  constraints:
+                    nullable: false
+                    foreignKeyName: FK_ADDRESS_USER
+                    references: USER_SERVICE.USERS(USER_ID)
+              - column:
+                  name: ADDRESS_TYPE
+                  type: VARCHAR2(20)
+                  defaultValue: HOME
+              - column:
+                  name: STREET
+                  type: VARCHAR2(255)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: CITY
+                  type: VARCHAR2(100)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: STATE
+                  type: VARCHAR2(100)
+              - column:
+                  name: COUNTRY
+                  type: VARCHAR2(100)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: ZIP_CODE
+                  type: VARCHAR2(20)
+              - column:
+                  name: IS_DEFAULT
+                  type: NUMBER(1)
+                  defaultValueNumeric: 0
+              - column:
+                  name: CREATED_AT
+                  type: TIMESTAMP
+                  defaultValueComputed: CURRENT_TIMESTAMP
+
+        - createSequence:
+            sequenceName: USER_ADDRESSES_SEQ
+            schemaName: USER_SERVICE
+            startValue: 1
+            incrementBy: 1
+
+        - createIndex:
+            indexName: IDX_USER_ADDRESSES_USER
+            tableName: USER_ADDRESSES
+            schemaName: USER_SERVICE
+            columns:
+              - column:
+                  name: USER_ID

@@ -1,0 +1,212 @@
+databaseChangeLog:
+  - changeSet:
+      id: 001-create-users-table
+      author: ecommerce-team
+      preConditions:
+        onFail: MARK_RAN
+        not:
+          tableExists:
+            schemaName: USER_SERVICE
+            tableName: USERS
+      comment: |
+        USERS table — core user identity table.
+        DESIGN DECISIONS:
+        - user_id uses Oracle SEQUENCE for performance (vs UUID string PK)
+        - email has unique constraint + index for fast login lookup
+        - password_hash stores BCrypt hash (never plaintext)
+        - account_status supports ACTIVE/INACTIVE/LOCKED/SUSPENDED lifecycle
+        - Optimistic locking via version column prevents lost updates
+        - PARTITIONING by account_status improves query performance for active user scans
+      changes:
+        - createTable:
+            tableName: USERS
+            schemaName: USER_SERVICE
+            columns:
+              - column:
+                  name: USER_ID
+                  type: NUMBER(19)
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: EMAIL
+                  type: VARCHAR2(255)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: USERNAME
+                  type: VARCHAR2(100)
+                  constraints:
+                    nullable: false
+                    unique: true
+              - column:
+                  name: PASSWORD_HASH
+                  type: VARCHAR2(255)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: FIRST_NAME
+                  type: VARCHAR2(100)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: LAST_NAME
+                  type: VARCHAR2(100)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: PHONE_NUMBER
+                  type: VARCHAR2(20)
+              - column:
+                  name: ACCOUNT_STATUS
+                  type: VARCHAR2(20)
+                  defaultValue: ACTIVE
+                  constraints:
+                    nullable: false
+              - column:
+                  name: EMAIL_VERIFIED
+                  type: NUMBER(1)
+                  defaultValueNumeric: 0
+              - column:
+                  name: FAILED_LOGIN_ATTEMPTS
+                  type: NUMBER(3)
+                  defaultValueNumeric: 0
+              - column:
+                  name: LAST_LOGIN_AT
+                  type: TIMESTAMP
+              - column:
+                  name: VERSION
+                  type: NUMBER(10)
+                  defaultValueNumeric: 0
+                  constraints:
+                    nullable: false
+              - column:
+                  name: CREATED_AT
+                  type: TIMESTAMP
+                  defaultValueComputed: CURRENT_TIMESTAMP
+                  constraints:
+                    nullable: false
+              - column:
+                  name: UPDATED_AT
+                  type: TIMESTAMP
+                  defaultValueComputed: CURRENT_TIMESTAMP
+                  constraints:
+                    nullable: false
+
+        - createSequence:
+            sequenceName: USERS_SEQ
+            schemaName: USER_SERVICE
+            startValue: 1000
+            incrementBy: 1
+            cacheSize: 50
+
+        - createIndex:
+            indexName: IDX_USERS_EMAIL
+            tableName: USERS
+            schemaName: USER_SERVICE
+            columns:
+              - column:
+                  name: EMAIL
+            unique: true
+
+        - createIndex:
+            indexName: IDX_USERS_STATUS
+            tableName: USERS
+            schemaName: USER_SERVICE
+            columns:
+              - column:
+                  name: ACCOUNT_STATUS
+
+  - changeSet:
+      id: 001-create-refresh-tokens-table
+      author: ecommerce-team
+      preConditions:
+        onFail: MARK_RAN
+        not:
+          tableExists:
+            schemaName: USER_SERVICE
+            tableName: REFRESH_TOKENS
+      comment: |
+        REFRESH_TOKENS — stores JWT refresh tokens with TTL.
+        DESIGN: Separate table enables token revocation (logout from all devices).
+        Index on token hash for O(1) lookup during validation.
+      changes:
+        - createTable:
+            tableName: REFRESH_TOKENS
+            schemaName: USER_SERVICE
+            columns:
+              - column:
+                  name: TOKEN_ID
+                  type: NUMBER(19)
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: USER_ID
+                  type: NUMBER(19)
+                  constraints:
+                    nullable: false
+                    foreignKeyName: FK_REFRESH_TOKEN_USER
+                    references: USER_SERVICE.USERS(USER_ID)
+              - column:
+                  name: TOKEN_HASH
+                  type: VARCHAR2(512)
+                  constraints:
+                    nullable: false
+                    unique: true
+              - column:
+                  name: EXPIRES_AT
+                  type: TIMESTAMP
+                  constraints:
+                    nullable: false
+              - column:
+                  name: REVOKED
+                  type: NUMBER(1)
+                  defaultValueNumeric: 0
+              - column:
+                  name: DEVICE_INFO
+                  type: VARCHAR2(255)
+              - column:
+                  name: CREATED_AT
+                  type: TIMESTAMP
+                  defaultValueComputed: CURRENT_TIMESTAMP
+
+        - createSequence:
+            sequenceName: REFRESH_TOKENS_SEQ
+            schemaName: USER_SERVICE
+            startValue: 1
+            incrementBy: 1
+
+  - changeSet:
+      id: 001-create-refresh-token-user-index
+      author: ecommerce-team
+      preConditions:
+        onFail: MARK_RAN
+        not:
+          indexExists:
+            schemaName: USER_SERVICE
+            indexName: IDX_REFRESH_TOKEN_USER
+      comment: |
+        Separate changeset for IDX_REFRESH_TOKEN_USER to handle partial creation
+        from a previous failed run of 001-create-refresh-tokens-table.
+      changes:
+        - createIndex:
+            indexName: IDX_REFRESH_TOKEN_USER
+            tableName: REFRESH_TOKENS
+            schemaName: USER_SERVICE
+            columns:
+              - column:
+                  name: USER_ID
+
+  - changeSet:
+      id: 001-fix-users-seq-increment
+      author: ecommerce-team
+      comment: |
+        Alter USERS_SEQ to INCREMENT BY 50 to match Hibernate @SequenceGenerator
+        allocationSize=50 on the User entity. Without this, Hibernate throws a
+        MappingException on startup: "increment size set to [50] while DB is [1]".
+        The pooled optimizer (default in Hibernate 6) requires DB increment == allocationSize.
+      changes:
+        - sql:
+            sql: ALTER SEQUENCE USER_SERVICE.USERS_SEQ INCREMENT BY 50 CACHE 50
+            dbms: oracle

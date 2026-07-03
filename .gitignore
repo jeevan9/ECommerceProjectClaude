@@ -1,0 +1,22 @@
+# Maven
+target/
+
+# IDE
+.idea/
+.vscode/
+*.iml
+.project
+.classpath
+.settings/
+
+# Logs
+logs/
+*.log
+
+# JVM crash files
+hs_err_pid*
+replay_pid*
+
+# OS files
+.DS_Store
+Thumbs.db
